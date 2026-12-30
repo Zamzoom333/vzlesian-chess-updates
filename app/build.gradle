@@ -1,0 +1,55 @@
+plugins { id 'com.android.application' }
+
+def repo = (project.findProperty('updatesRepo') ?: 'Zamzoom333/vzlesian-chess-updates').toString()
+if (!(repo ==~ /[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100}/)) throw new GradleException('Invalid GitHub owner/repository.')
+def publicKeyFile = rootProject.file('vz-update-public.txt')
+def updateAssets = layout.buildDirectory.dir('generated/updateAssets')
+tasks.register('prepareUpdateAssets') {
+    inputs.file(publicKeyFile)
+    outputs.dir(updateAssets)
+    doLast {
+        if (!publicKeyFile.isFile()) throw new GradleException('Missing vz-update-public.txt. Generate keys in Publisher and put only the public key in repository root.')
+        def encoded = publicKeyFile.text.trim()
+        try {
+            def key = java.security.KeyFactory.getInstance('RSA').generatePublic(new java.security.spec.X509EncodedKeySpec(java.util.Base64.getDecoder().decode(encoded)))
+            if (!(key instanceof java.security.interfaces.RSAPublicKey) || key.modulus.bitLength() < 2048) throw new Exception('RSA must be 2048 bits or larger')
+        } catch(Exception e) { throw new GradleException('Invalid vz-update-public.txt', e) }
+        copy { from publicKeyFile; into updateAssets.get().asFile }
+    }
+}
+
+android {
+    namespace 'com.vzlesia.chess'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'com.vzlesia.chess'
+        minSdk 23
+        targetSdk 35
+        versionCode 1
+        versionName '0.1.0-dev'
+        buildConfigField 'String', 'UPDATES_REPO', '"' + repo + '"'
+        buildConfigField 'String', 'BUNDLED_VERSION', '"0.1.0"'
+    }
+    buildFeatures { buildConfig true }
+    sourceSets { main { assets.srcDir(updateAssets.get().asFile) } }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    signingConfigs {
+        release {
+            def p = System.getenv('VZ_KEYSTORE_PATH')
+            if (p) {
+                storeFile file(p)
+                storePassword System.getenv('VZ_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('VZ_KEY_ALIAS')
+                keyPassword System.getenv('VZ_KEY_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        debug { minifyEnabled false }
+        release {
+            minifyEnabled false
+            if (System.getenv('VZ_KEYSTORE_PATH')) signingConfig signingConfigs.release
+        }
+    }
+}
+tasks.named('preBuild').configure { dependsOn tasks.named('prepareUpdateAssets') }
